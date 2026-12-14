@@ -4952,6 +4952,20 @@ namespace {
          */
         protected $neutralize_substituted_shortcodes = \FALSE;
         /**
+         * Is the current replacement going into content that is rendered as
+         * markup (an HTML field, a Rich Text default, a Description)?
+         *
+         * Static, because every group's callback runs on the same content in
+         * turn. The content around a tag is authored by the form builder and is
+         * left alone. A substituted value can come from someone with less trust,
+         * such as the author of the post a form is shown on, so it is filtered.
+         *
+         * @since 3.16.3
+         *
+         * @var boolean
+         */
+        protected static $kses_substituted_values = \FALSE;
+        /**
          * Stand-ins for the braces of a substituted value while the merge tag
          * groups run, so a value one group substitutes is never read as a merge
          * tag by a group that runs after it. Private-use code points, so they
@@ -4981,6 +4995,11 @@ namespace {
         /**
          * Merge Tag replacement on an action
          *
+         * @since 3.16.3 Every field tag in a payment total resolves through its
+         *               :calc value, whatever the total type and whether or not
+         *               objectType was stored, including strings inside an
+         *               array-shaped total (#8446).
+         *
          * @param mixed $subject
          * @return string|array
          */
@@ -4994,10 +5013,47 @@ namespace {
          * values substituted into them are made unable to form a shortcode. The
          * default value's own text is left untouched.
          *
-         * @param mixed $subject
+         * Where the default is rendered as markup, substituted values are also
+         * filtered for HTML. See is_html_default_context().
+         *
+         * @param mixed  $subject
+         * @param string $field_type The field's type, as passed by
+         *                           ninja_forms_render_default_value.
+         * @param mixed  $settings   The field's settings.
          * @return string|array
          */
-        public function replace_default_value($subject)
+        public function replace_default_value($subject, $field_type = '', $settings = array())
+        {
+        }
+        /**
+         * Is a field's default value rendered as markup?
+         *
+         * An HTML field prints its value unescaped, and a Rich Text Paragraph
+         * loads its value into the editor as HTML. Every other field type's
+         * template escapes its value, so filtering there would double-encode it.
+         *
+         * @since 3.16.3
+         *
+         * @param mixed $field_type
+         * @param mixed $settings
+         * @return bool
+         */
+        public static function is_html_default_context($field_type, $settings = array())
+        {
+        }
+        /**
+         * Resolve merge tags in content that is rendered as markup.
+         *
+         * Runs the ninja_forms_merge_tags filter with substituted values filtered
+         * for HTML. The content's own text is left untouched. Other callers of the
+         * filter, such as file names or calculations, are not affected.
+         *
+         * @since 3.16.3
+         *
+         * @param mixed $subject
+         * @return mixed
+         */
+        public static function replace_in_html($subject)
         {
         }
         /**
@@ -5058,10 +5114,11 @@ namespace {
         {
         }
         /**
-         * Prepare a value for substitution into the subject: neutralise shortcode
-         * brackets where the content is run through do_shortcode(), and always
-         * stand in for its braces so a later group cannot expand merge tags
-         * within it (restore_substituted_braces() puts them back).
+         * Prepare a value for substitution into the subject: filter it for HTML
+         * where the content is rendered as markup, neutralise shortcode brackets
+         * where the content is run through do_shortcode(), and always stand in
+         * for its braces so a later group cannot expand merge tags within it
+         * (restore_substituted_braces() puts them back).
          *
          * @param mixed $value
          * @return mixed
@@ -5639,6 +5696,26 @@ namespace {
          * @return array|bool
          */
         public function get_forms(array $where = array())
+        {
+        }
+        /**
+         * Get Form List
+         *
+         * Returns a Form Model object for every form on the site, carrying only
+         * the settings the admin form lists display: the title and the creation
+         * date. Used by the screens that show nothing but a list of form names.
+         *
+         * Unlike get_forms(), the cost of this call does not grow per form: it
+         * reads the listed settings for every form in a fixed number of queries
+         * instead of loading each form's whole settings set one form at a time.
+         * Asking one of these objects for any other setting still loads that
+         * form's settings from the database, exactly as before.
+         *
+         * @since 3.16.3
+         *
+         * @return array|bool Array of Form Model objects, or FALSE for non-forms.
+         */
+        public function get_form_list()
         {
         }
         /**
@@ -7055,6 +7132,28 @@ namespace {
         private function _format_from($settings)
         {
         }
+        /**
+         * Render the From Name setting as the plain text sender name
+         *
+         * Submitted values arrive here escaped, so that a `<` survives the merge
+         * tag instead of truncating the submission (#7279). A sender name is plain
+         * text, so decode after the markup is removed: the recipient reads the
+         * characters that were typed rather than entity codes such as `&#039;`
+         * (#8435). The escaped value is decoded exactly once, so a typed `&amp;`
+         * still reads `&amp;`.
+         *
+         * wp_mail() reads the From header as `Name <address>`: it removes every
+         * double quote from the name and treats the first `<` as the start of the
+         * address. A decoded angle bracket would therefore break the sender
+         * address and stop the email from being sent, so double quotes and angle
+         * brackets are left out of the name.
+         *
+         * @param string $from_name From Name after merge tag replacement
+         * @return string
+         */
+        private function formatFromName($from_name)
+        {
+        }
         private function _format_recipients($settings)
         {
         }
@@ -7062,6 +7161,29 @@ namespace {
         {
         }
         protected function _create_csv($fields, $form_id = 0)
+        {
+        }
+        /**
+         * Create the CSV attachment from the admin Submissions export of the stored submission.
+         *
+         * The admin export writes one row per Repeatable Fieldset entry, one column per
+         * sub-field, admin-label headers, and the sequence number. Generating the attachment
+         * through the same exporter keeps the two files identical (#6399).
+         *
+         * @param array $data    Submission data; carries the stored submission id once the Store Submission action ran.
+         * @param int   $form_id Form ID.
+         * @return string Path to the CSV file, or an empty string when the submission was not stored or the export failed.
+         */
+        protected function _create_export_csv($data, $form_id)
+        {
+        }
+        /**
+         * Write CSV content to a per-submission temporary file under the friendly attachment name.
+         *
+         * @param string $csv_content CSV text.
+         * @return string Path to the CSV file.
+         */
+        protected function _write_csv_file($csv_content)
         {
         }
         /**
@@ -7086,6 +7208,22 @@ namespace {
         {
         }
         public function ninja_forms_action_email_attachments($attachments, $form_data, $action_settings)
+        {
+        }
+        /**
+         * Render the email subject as the plain text a recipient reads
+         *
+         * Submitted values arrive here escaped, so that a `<` survives the merge
+         * tag instead of truncating the submission (#7279). A subject is plain
+         * text, so decode after the markup is removed: the recipient reads the
+         * characters that were typed rather than entity codes such as `&#039;`
+         * (#8434). The escaped value is decoded exactly once, so a typed `&amp;`
+         * still reads `&amp;` and a typed `&#10;` stays literal text.
+         *
+         * @param string $subject Subject after merge tag replacement
+         * @return string
+         */
+        private function formatSubject($subject)
         {
         }
         private function format_plain_text_message($message)
@@ -7152,6 +7290,25 @@ namespace {
          */
         /** @inheritDoc */
         public function process(array $action_settings, int $form_id, array $data): array
+        {
+        }
+        /*
+         * PRIVATE METHODS
+         */
+        /**
+         * Repair an event name so Google Analytics 4 will accept it.
+         *
+         * Google accepts plain A-Z letters, numbers and underscores only, requires
+         * the name to begin with a letter, and caps it at 40 characters.
+         *
+         * A name that already satisfies those rules is returned untouched, so a
+         * customer's existing event keeps the exact spelling and capitalization it
+         * already reports under.
+         *
+         * @param string $eventName Resolved event name, merge tags already replaced.
+         * @return string Event name Google will accept.
+         */
+        private function sanitizeEventName(string $eventName): string
         {
         }
     }
@@ -7343,6 +7500,13 @@ namespace {
     {
         use \NinjaForms\Includes\Traits\SotGetActionProperties;
         /**
+         * Schemes a browser runs as script, or as a document of the URL's own
+         * making, when it navigates to them.
+         *
+         * @since 3.16.3
+         */
+        const SCRIPT_SCHEMES = array('javascript', 'vbscript', 'data');
+        /**
          * @var array
          */
         protected $_tags = array();
@@ -7360,6 +7524,22 @@ namespace {
          */
         /** @inheritDoc */
         public function process(array $action_settings, int $form_id, array $data): array
+        {
+        }
+        /**
+         * Does a URL begin with a scheme that can run script when navigated to?
+         *
+         * Read the way a browser reads a scheme: control characters and spaces
+         * are ignored, and entities are decoded first so an encoded colon cannot
+         * hide one. A URL with no scheme (relative, query, anchor) has none to
+         * block, whatever colons appear later in it.
+         *
+         * @since 3.16.3
+         *
+         * @param string $url
+         * @return bool
+         */
+        protected function hasScriptScheme(string $url): bool
         {
         }
     }
@@ -11116,6 +11296,14 @@ namespace {
         {
         }
         /**
+         * Remove legacy implicit auto-update behavior without changing stored dates.
+         *
+         * @return bool|WP_Error True on success, otherwise a retryable database error.
+         */
+        public function fix_form_created_at_timestamp()
+        {
+        }
+        /**
          * Function to be run as part of our CacheCollateForms required update.
          *
          * @since 3.4.0
@@ -11492,6 +11680,31 @@ namespace {
         public function import_field_backwards_compatibility($field)
         {
         }
+        /**
+         * Get Form List
+         *
+         * Every form on the site as a Form Model, carrying only the settings the
+         * admin form lists display: `title` and `created_at`.
+         *
+         * The admin screens that list form names -- the "Append a Form" metabox,
+         * the Ninja Forms widget, and the Settings, Import/Export and Submissions
+         * screens -- used to fetch every form and then ask each one for its title, and
+         * answering that question loads that form's entire settings set. The cost
+         * of drawing a list of names therefore grew with the number of forms on
+         * the site (issue #7485). This reads the listed settings for every form
+         * in a fixed number of queries instead.
+         *
+         * The returned models are deliberately marked uncached, so asking one of
+         * them for any setting other than the two loaded here still reads that
+         * form's settings from the database and returns the same value as before.
+         *
+         * @since 3.16.3
+         *
+         * @return array Array of NF_Database_Models_Form, keyed numerically.
+         */
+        public static function get_form_list()
+        {
+        }
     }
     /**
      * Class NF_Database_Models_Object
@@ -11799,6 +12012,164 @@ namespace {
         {
         }
     }
+}
+namespace NinjaForms\Includes\Database {
+    class PrimaryKeyRepair
+    {
+        /**
+         * Option holding the repair's progress. Absent until the first run.
+         */
+        public const STATE_OPTION = 'ninja_forms_primary_key_repair';
+        /**
+         * Every core table defined with an auto-incrementing `id`. `nf3_upgrades`
+         * is absent on purpose: it has always declared a correct primary key.
+         */
+        public const TABLES = ['nf3_forms', 'nf3_form_meta', 'nf3_fields', 'nf3_field_meta', 'nf3_actions', 'nf3_action_meta', 'nf3_objects', 'nf3_object_meta', 'nf3_relationships', 'nf3_chunks'];
+        /**
+         * Progress format. Raised when the repair learns to fix something new, so
+         * a site that finished an earlier version is re-examined once rather than
+         * reporting itself complete forever.
+         */
+        private const STATE_VERSION = 2;
+        /**
+         * The column each table is looked up by, and therefore must index. Tables
+         * absent from this list are never read by a parent id: `nf3_forms` and
+         * `nf3_objects` are themselves the parent, and `nf3_chunks` is addressed by
+         * name.
+         */
+        public const LOOKUP_INDEXES = ['nf3_form_meta' => ['parent_id'], 'nf3_fields' => ['parent_id'], 'nf3_field_meta' => ['parent_id'], 'nf3_actions' => ['parent_id'], 'nf3_action_meta' => ['parent_id'], 'nf3_object_meta' => ['parent_id'], 'nf3_relationships' => ['parent_id', 'child_id']];
+        /**
+         * @var \wpdb
+         */
+        private $db;
+        /**
+         * @var string Table prefix this instance repairs.
+         */
+        private $prefix;
+        /**
+         * @var string Option name holding this instance's progress.
+         */
+        private $stateOption;
+        /**
+         * @var array|null Progress, loaded on first use.
+         */
+        private $state = null;
+        /**
+         * @param string $prefix      Table prefix to repair. Defaults to this site's prefix.
+         * @param string $stateOption Option to record progress in. Defaults to STATE_OPTION.
+         */
+        public function __construct(string $prefix = '', string $stateOption = '')
+        {
+        }
+        /**
+         * Repair one table if any still needs it. Registered on admin_init.
+         *
+         * Deliberately silent: there is nothing here for a site owner to decide,
+         * and nothing worth interrupting them for.
+         */
+        public static function maybeRepair(): void
+        {
+        }
+        /**
+         * Whether there is nothing left to repair on this site.
+         */
+        public function isComplete(): bool
+        {
+        }
+        /**
+         * Full names of the tables still waiting to be repaired.
+         *
+         * @return string[]
+         */
+        public function pendingTables(): array
+        {
+        }
+        /**
+         * Full names of the tables the database refused to repair.
+         *
+         * @return string[]
+         */
+        public function skippedTables(): array
+        {
+        }
+        /**
+         * Repair at most one table.
+         *
+         * @return string The table repaired, or an empty string when nothing was.
+         */
+        public function repairNextTable(): string
+        {
+        }
+        /**
+         * Give one table its primary key and drop the index it replaces.
+         *
+         * @param string $table Full table name.
+         * @return bool Whether the table now has `id` as its primary key.
+         */
+        private function addPrimaryKey(string $table): bool
+        {
+        }
+        /**
+         * Give one table the indexes it is looked up by.
+         *
+         * A column the table does not have is nothing to index: older sites and the
+         * tables that have no parent are both left alone rather than erroring.
+         *
+         * @param string $table Full table name.
+         */
+        private function addLookupIndexes(string $table): void
+        {
+        }
+        /**
+         * Whether a table is still missing either kind of key.
+         *
+         * @param string $table Full table name.
+         */
+        private function needsRepair(string $table): bool
+        {
+        }
+        /**
+         * Columns this table must index, limited to the ones it actually has.
+         *
+         * @param string $table Full table name.
+         * @return string[]
+         */
+        private function lookupColumns(string $table): array
+        {
+        }
+        /**
+         * Progress so far, built from the live schema on first use.
+         *
+         * @return array
+         */
+        private function state(): array
+        {
+        }
+        /**
+         * @param array $state Progress to persist.
+         */
+        private function saveState(array $state): void
+        {
+        }
+        private function tableExists(string $table): bool
+        {
+        }
+        private function columnExists(string $table, string $column): bool
+        {
+        }
+        /** Whether an index exists whose first column is $column. */
+        private function hasIndexLedBy(string $table, string $column): bool
+        {
+        }
+        private function hasPrimaryKeyOnId(string $table): bool
+        {
+        }
+        private function hasIndexNamed(string $table, string $index): bool
+        {
+        }
+    }
+}
+namespace {
     final class NF_Database_PublishProcessing extends \WP_Background_Process
     {
         protected $action = 'ninja-forms-publish';
@@ -17843,6 +18214,28 @@ namespace {
         {
         }
         /**
+         * Returns the fieldset's child field definitions with each child's id
+         * expressed under the fieldset's current id
+         *
+         * The builder stores a child as {fieldsetId}.{n}, but importing a form
+         * gives the fieldset a new id while its children keep their stored ids, so
+         * a fieldset that is now field 20 can hold children stored as 101.1 and
+         * 149.103. The live form renumbers them to 20.1 and 20.103 before
+         * submitting, so a submission is always keyed by the current fieldset id.
+         * Readers that pair a child definition with its submitted answers use this
+         * copy so both sides carry the same id. Nothing is written back; the stored
+         * form is unchanged. Children whose id carries no parent are left as-is.
+         *
+         * @see https://github.com/Saturday-Drive/ninja-forms/issues/8396
+         *
+         * @param string|int $fieldId ID of the Fieldset Repeater field
+         * @param array $fieldsetFields The fieldset's 'fields' setting
+         * @return array
+         */
+        public function normalizeFieldsetFieldIds($fieldId, $fieldsetFields)
+        {
+        }
+        /**
          * Returns fieldsetField types keyed on fieldsetField ids
          * @param string $fieldId ID of the Fieldset Repeater field
          * @param array $fieldSettings Provided by (obj)$field->get_settings()
@@ -18037,6 +18430,15 @@ namespace {
         public function extractSubmissions($fieldId, $fieldSubmissionValue, $fieldSettings, $useAdminLabels = \false)
         {
         }
+        /**
+         * Build the file links shown for an upload field inside a fieldset
+         *
+         * @param array $files Files entries of the upload field's submission value
+         * @return string Links joined by " , "
+         */
+        protected function buildFileLinks(array $files): string
+        {
+        }
     }
     class NF_Handlers_LocaleNumberFormatting
     {
@@ -18190,6 +18592,24 @@ namespace NinjaForms\Includes\Handlers {
          * @return SubmissionAggregate
          */
         public function updateSingleSubmission(\NinjaForms\Includes\Entities\SingleSubmission $singleSubmission): \NinjaForms\Includes\Handlers\SubmissionAggregate
+        {
+        }
+        /**
+         * Express each fieldset child's id under the fieldset's current id
+         *
+         * Same rule as NF_Handlers_FieldsetRepeater::normalizeFieldsetFieldIds(),
+         * kept here so the aggregate does not depend on the plugin singleton: a
+         * child stored as {otherParentId}.{n} becomes {fieldsetId}.{n}, matching
+         * the ids its submitted answers carry. Children whose id has no parent part
+         * are left as-is. Nothing is written back to the form.
+         *
+         * @see https://github.com/Saturday-Drive/ninja-forms/issues/8396
+         *
+         * @param string $fieldsetId Current id of the Repeatable Fieldset field
+         * @param mixed $fieldsetFields The fieldset's 'fields' setting
+         * @return mixed
+         */
+        protected function normalizeFieldsetFieldIds(string $fieldsetId, $fieldsetFields)
         {
         }
         /**
@@ -19594,6 +20014,17 @@ namespace {
         }
         //end function in2post
         /**
+         * Push an implied '*' (e.g. between ')' and '(' in '(2)(3)') with the
+         * same precedence handling as a written '*'.
+         *
+         * @param NF_EOS_Stack $ops Operator stack
+         * @param Array $pf RPN array being built
+         * @param Int $pfIndex Current RPN array index
+         */
+        private function pushImpliedMultiply($ops, &$pf, &$pfIndex)
+        {
+        }
+        /**
          * Solve Postfix (RPN)
          *
          * This function will solve a RPN array. Default action is to solve
@@ -20166,6 +20597,22 @@ namespace {
         {
         }
         /**
+         * Read a calculation's Decimal Places setting as a whole number of places.
+         *
+         * Surrounding whitespace (including non-breaking spaces) is ignored. If what remains
+         * is only the digits 0-9, that whole number is used; anything else (empty, text,
+         * signs, decimals, exponents, hex) means the setting is not set and the default is
+         * used. PHP 8's number_format() throws a TypeError for a non-numeric string, so every
+         * caller must pass the setting through here first. See issue #8157.
+         *
+         * @param mixed $dec     The stored Decimal Places setting.
+         * @param int   $default Places to use when the setting is not a whole number.
+         * @return int
+         */
+        public static function get_decimal_places($dec, $default = 2)
+        {
+        }
+        /**
          * Order calculations so each one is evaluated after the calculations it uses.
          *
          * Calculations reference each other with {calc:name} merge tags, which only
@@ -20330,6 +20777,18 @@ namespace {
         {
         }
         /**
+         * Generate the fieldset table with every submitted child value made inert
+         *
+         * HTML children still render as markup: generateFieldsetTableRows() prints
+         * their builder-saved content, never a submitted value (#8395).
+         *
+         * @param array $field Array of field information
+         * @return string
+         */
+        protected function generateSafeFieldsetTable($field)
+        {
+        }
+        /**
          * Generate merge tag output for fieldset repeater table values
          *
          * @param array $field Array of field information
@@ -20374,8 +20833,10 @@ namespace {
          * @param $value
          * @param bool $calc_value
          * @param bool $sanitize
+         * @param string|null $safe_value Pre-built safe value, used instead of
+         * escaping $value when the value is markup assembled from inert parts
          */
-        public function add($callback, $id, $tag, $value, $calc_value = \false, $sanitize = \true)
+        public function add($callback, $id, $tag, $value, $calc_value = \false, $sanitize = \true, $safe_value = \null)
         {
         }
         public function set_form_id($form_id)
@@ -20402,6 +20863,15 @@ namespace {
          * @return mixed 
          */
         protected function stripTagsMaybeFieldset($id, $incoming)
+        {
+        }
+        /**
+         * Render every submitted child value of a fieldset as literal, inert text
+         *
+         * @param mixed $incoming Submission value of a Repeatable Fieldset
+         * @return mixed
+         */
+        protected function makeFieldsetValuesInert($incoming)
         {
         }
         /**
@@ -21547,6 +22017,15 @@ namespace {
          * server. Hooked on ninja_forms_submit_data, which runs before the Save
          * action and before any gateway code.
          *
+         * Each key is compared in the form it will be stored under, not as it
+         * was sent. WordPress unslashes a meta key when it writes it, so a key
+         * with a backslash anywhere in it (paypal\_status) is saved as the
+         * gateway's own. MySQL compares meta keys without regard to case, so an
+         * upper-case spelling (PAYPAL_STATUS) would take in the gateway's later
+         * writes while every reader of paypal_status found nothing.
+         *
+         * @since 3.16.3 Keys are compared unslashed and case-insensitively (#8439).
+         *
          * @param array $form_data The submitted form data.
          * @return array The same, without any paypal_* or nf_paypal_order extra.
          */
@@ -22181,6 +22660,53 @@ namespace {
          * @return bool|int depending on the value returned by wp_mail
          */
         public function trigger_email_action(\WP_REST_Request $request)
+        {
+        }
+        /**
+         * Describe an Action's condition in plain language, when it can be stated plainly.
+         *
+         * Only a single-clause rule is summarised; a compound rule returns an empty
+         * string so the caller can fall back to a generic message rather than
+         * presenting a half-described condition.
+         *
+         * @since 3.16.3
+         * @param array|null $action
+         * @param array      $form_data
+         * @return string
+         */
+        protected function describe_action_condition($action, $form_data)
+        {
+        }
+        /**
+         * Find a field's label by its key, for display in a message.
+         *
+         * Resolved from the numerically keyed field list rather than
+         * $form_data['fields_by_key']: that map is also written under non-numeric
+         * submission meta keys, whose entries carry no field settings. Falls back to
+         * the key itself so a message always names something.
+         *
+         * @since 3.16.3
+         * @param string $key
+         * @param array  $form_data
+         * @return string
+         */
+        protected function find_field_label($key, $form_data)
+        {
+        }
+        /**
+         * Recursively convert decoded request data into arrays.
+         *
+         * The retrigger route decodes its request body into objects, but add-ons
+         * listening on ninja_forms_submission_actions are handed plain arrays on
+         * every other code path and index into them directly. A shallow (array)
+         * cast leaves nested settings - notably an Action's conditions - as
+         * stdClass, which is fatal for those listeners.
+         *
+         * @since 3.16.3
+         * @param mixed $value
+         * @return mixed
+         */
+        protected function to_array_deep($value)
         {
         }
         /**
@@ -23349,6 +23875,32 @@ namespace {
         {
         }
     }
+    /** Protect form creation dates on existing installations, with retryable errors. */
+    class NF_Updates_FixFormCreatedAtTimestamp extends \NF_Abstracts_RequiredUpdate
+    {
+        private const SLUG = 'FixFormCreatedAtTimestamp';
+        /**
+         * Support the existing required-update queue as well as automatic upgrades.
+         *
+         * @param array $data Request data.
+         * @param array $running Remaining required updates.
+         */
+        public function __construct($data = array(), $running = array())
+        {
+        }
+        /**
+         * Apply once per site; a failed inspection, ALTER or option write stays pending.
+         *
+         * @return bool|WP_Error True if complete, otherwise the database error.
+         */
+        public static function maybe_update()
+        {
+        }
+        /** Run on an administrator request and make failures visible without claiming completion. */
+        public static function admin_update()
+        {
+        }
+    }
     /**
      * The Ninja Forms WP-CLI Command
      */
@@ -23572,7 +24124,7 @@ namespace {
         /**
          * @since 3.0
          */
-        const VERSION = '3.16.2';
+        const VERSION = '3.16.3';
         /**
          * @since 3.4.0
          */
@@ -23584,7 +24136,7 @@ namespace {
          *
          * @see https://github.com/Saturday-Drive/ninja-forms/issues/7518
          */
-        const WP_MIN_VERSION = '6.9';
+        const WP_MIN_VERSION = '7.0';
         /**
          * Records the stored rewrite rules already examined for the public link
          * address, so a set of rules that lacks it is rebuilt once rather than on
@@ -24263,7 +24815,26 @@ namespace {
     {
     }
     /**
-     * Helper: Remove submissions-table blocks from a blocks array
+     * Helper: Apply a callback to every block in a tree, depth first, in document order
+     *
+     * The callback receives each block and returns it (possibly modified) or null to
+     * remove it. A parent is visited before its inner blocks. When an inner block is
+     * removed, its placeholder in the parent's innerContent is removed too, so the
+     * tree still serializes correctly.
+     *
+     * @since 3.16.3
+     *
+     * @param array    $blocks   Array of parsed blocks
+     * @param callable $callback Receives a block; returns the block to keep, or null
+     * @return array Filtered blocks array
+     */
+    function nf_security_filter_block_tree($blocks, $callback)
+    {
+    }
+    /**
+     * Helper: Remove submissions-table blocks from a blocks array, at any depth
+     *
+     * @since 3.16.3 Removes nested blocks too.
      *
      * @param array $blocks Array of parsed blocks
      * @return array Filtered blocks array
@@ -24272,25 +24843,70 @@ namespace {
     {
     }
     /**
-     * Helper: Extract submissions-table blocks from a blocks array
+     * Helper: Extract submissions-table blocks from a blocks array, at any depth
+     *
+     * @since 3.16.3 Includes nested blocks, in document order.
      *
      * @param array $blocks Array of parsed blocks
-     * @return array Array of submissions-table blocks with original indices preserved
+     * @return array Array of submissions-table blocks in document order
      */
     function nf_security_extract_submissions_blocks($blocks)
     {
     }
     /**
+     * Helper: List the synced-pattern references (core/block "ref") in a blocks array, at any depth
+     *
+     * @since 3.16.3
+     *
+     * @param array $blocks Array of parsed blocks
+     * @return int[] Referenced pattern IDs
+     */
+    function nf_security_extract_pattern_refs($blocks)
+    {
+    }
+    /**
+     * Helper: Whether blocks contain a submissions-table block, directly or through synced patterns
+     *
+     * @since 3.16.3
+     *
+     * @param array $blocks  Array of parsed blocks
+     * @param array $visited Pattern IDs already followed (guards against reference loops)
+     * @return bool
+     */
+    function nf_security_blocks_contain_submissions_block($blocks, &$visited)
+    {
+    }
+    /**
+     * Helper: Whether a synced pattern renders a submissions-table block
+     *
+     * Only published, non-password-protected patterns are rendered by core, so only
+     * those are considered.
+     *
+     * @since 3.16.3
+     *
+     * @param int   $ref     Pattern (wp_block) post ID
+     * @param array $visited Pattern IDs already followed (guards against reference loops)
+     * @return bool
+     */
+    function nf_security_pattern_contains_submissions_block($ref, &$visited = [])
+    {
+    }
+    /**
      * Helper: Process blocks for unauthorized save
      *
-     * - Preserves existing submissions-table blocks with their original formID
-     * - Strips any newly-added submissions-table blocks
+     * - Preserves existing submissions-table blocks with their original formID, at any depth
+     * - Strips any newly-added submissions-table blocks, at any depth
+     * - Strips newly-added references to synced patterns that contain a submissions-table block
      *
-     * @param array $new_blocks Blocks from new content being saved
-     * @param array $original_submissions Original submissions-table blocks to preserve
+     * @since 3.16.3 Works at any depth and on synced-pattern references.
+     *
+     * @param array     $new_blocks           Blocks from new content being saved
+     * @param array     $original_submissions Original submissions-table blocks to preserve
+     * @param int[]     $original_refs        Pattern references already in the stored post
+     * @param bool|null $changed              Set to whether any block was removed or altered
      * @return array Processed blocks array
      */
-    function nf_security_process_blocks_for_unauthorized_save($new_blocks, $original_submissions)
+    function nf_security_process_blocks_for_unauthorized_save($new_blocks, $original_submissions, $original_refs = [], &$changed = \null)
     {
     }
     /**
@@ -25141,6 +25757,49 @@ namespace {
      * @return array<int,string> Option names to delete, data and expiry rows interleaved.
      */
     function nf_session_collect_expired_option_names()
+    {
+    }
+    /**
+     * Gather the option names of every session payload row that has no expiry row.
+     *
+     * Collection proper finds its work by scanning the `_wp_session_expires_` rows,
+     * so a payload row whose expiry partner is missing is invisible to it and
+     * survives every run. Two things produce that shape: a request that died
+     * during the expiry handling in WP_Session, now written as single statements
+     * but with every already-stranded row still stranded; and partial manual
+     * cleanup, where a host or administrator removed the `_wp_session_expires_%`
+     * rows directly without the matching `_wp_session_%` rows.
+     *
+     * Such a row is unreachable once the visitor's cookie lapses, at most thirty
+     * minutes after it was stranded, and it carries a full halted submission,
+     * routinely hundreds of kilobytes.
+     *
+     * Reads option names only, never option values. The payload rows are the large
+     * ones, and the sites that most need collection to finish are exactly the ones
+     * holding hundreds of megabytes of them. The scan is paged and performs no
+     * deletes, so the offsets stay stable while it runs.
+     *
+     * @see https://github.com/Saturday-Drive/ninja-forms/issues/8158
+     *
+     * @return array<int,string> Payload option names to delete.
+     */
+    function nf_session_collect_orphaned_option_names()
+    {
+    }
+    /**
+     * Delete the named options in bounded chunks.
+     *
+     * Sites that have been accumulating since 2017 hold hundreds of megabytes of
+     * these rows, and a single unbounded DELETE is what managed hosts abort
+     * part-way, which would leave the site exactly as full as it started. Each
+     * chunk that completes is committed, so an interrupted run still makes
+     * progress and the next run continues from there.
+     *
+     * @param array<int,string> $names         Option names to remove.
+     * @param int               $per_statement Largest number of names per DELETE.
+     * @return void
+     */
+    function nf_session_delete_option_names(array $names, $per_statement)
     {
     }
     /**
