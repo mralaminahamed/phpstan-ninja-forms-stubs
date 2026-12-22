@@ -2548,6 +2548,24 @@ namespace {
         protected function maybe_refuse_filled_honeypot()
         {
         }
+        /**
+         * Refuse a submission before any action processes when a PayPal add-on has
+         * taken over and the form still carries an active core PayPal action (either
+         * paypal-connect or a Collect Payment action targeting paypal-connect).
+         *
+         * Running after actions are loaded and filtered (so Conditional Logic has
+         * already deactivated actions whose conditions did not match) and before the
+         * action processing loop guarantees no payment action on the same form —
+         * including PayPal Checkout ordered first — can charge the visitor for a
+         * submission that will be rejected.
+         *
+         * @see https://github.com/Saturday-Drive/ninja-forms/issues/8316
+         *
+         * @return void
+         */
+        protected function maybe_refuse_superseded_core_paypal_submission()
+        {
+        }
         public function resume()
         {
         }
@@ -2564,7 +2582,9 @@ namespace {
          *
          * Client-submitted values under these keys are discarded during
          * processing so they cannot spoof or overwrite server data, or reach
-         * an admin screen that renders stored extra data. See issue #8228.
+         * an admin screen that renders stored extra data. Includes the submission
+         * model's own reserved meta keys alongside server-generated extra keys.
+         * See issues #8228 and #8443.
          *
          * @return array
          */
@@ -2572,13 +2592,16 @@ namespace {
         {
         }
         /**
-         * Remove client-submitted extra data stored under a reserved key.
+         * Remove client-submitted extra data stored under a reserved key or
+         * submission field key (`_field_<digits>`).
          *
-         * WordPress unslashes post meta keys when they are written, so each
-         * submitted key is compared to the reserved list in the form it will be
-         * stored as. This runs for both fresh and resumed submissions, and the
-         * re-merge in the calculations step reads the same scrubbed source.
-         * See issue #8228.
+         * WordPress unslashes post meta keys when they are written, and MySQL
+         * compares meta keys case-insensitively while PHP's meta cache is
+         * case-sensitive. Each submitted key is compared in its stored form
+         * (`strtolower( wp_unslash( (string) $key ) )`) against both the reserved
+         * list and the `_field_<digits>` shape. This runs for both fresh and
+         * resumed submissions, and the re-merge in the calculations step reads the
+         * same scrubbed source. See issues #8228 and #8443.
          *
          * @return void
          */
@@ -3511,6 +3534,20 @@ namespace {
      */
     class NF_Abilities_Cache
     {
+        /**
+         * Delete and rebuild the Ninja Forms saved form cache from authoritative
+         * database state when the form still exists.
+         *
+         * Uses a fresh NF_Abstracts_ModelFactory instance so in-process memoized
+         * fields/actions on Ninja_Forms()->form( $form_id ) cannot drop surviving
+         * records or retain deleted ones.
+         *
+         * @param int $form_id Form ID
+         * @return void
+         */
+        public static function rebuild_form_cache($form_id)
+        {
+        }
         /**
          * Invalidate all form-related caches
          *
@@ -5267,6 +5304,14 @@ namespace {
         {
         }
         /**
+         * Remove legacy implicit auto-update behavior from created_at without changing stored dates.
+         *
+         * @return bool|WP_Error True on success, otherwise a retryable database error.
+         */
+        public function fix_created_at_timestamp()
+        {
+        }
+        /**
          * Funciton to get the charset and collate for migrations.
          * 
          * @param $use_default (Boolean) Whether or not to include the DEFAULT keyword in the return pattern.
@@ -6022,10 +6067,48 @@ namespace {
         }
         /**
          * Function to record the completion of our update in the DB.
-         * 
+         *
          * @since 3.4.0
          */
         protected function confirm_complete()
+        {
+        }
+        /**
+         * Atomically record an update slug in the shared ninja_forms_required_updates
+         * option using compare-and-swap so concurrent requests completing other updates
+         * between read and write are never overwritten.
+         *
+         * @param string $slug          Required-update slug to mark complete.
+         * @param string $error_message Optional error message on failure.
+         * @return bool|WP_Error True on success, otherwise a retryable error.
+         */
+        public static function record_update_complete($slug, $error_message = '')
+        {
+        }
+        /**
+         * Atomically merge one or more completed-update entries into the shared
+         * ninja_forms_required_updates option using compare-and-swap so concurrent
+         * completions written before or between read and save are never overwritten.
+         *
+         * @param array  $entries       Map of slug => UTC timestamp strings to record.
+         * @param string $error_message Optional error message on failure.
+         * @return bool|WP_Error True on success, otherwise a retryable error.
+         */
+        public static function record_updates_complete(array $entries, $error_message = '')
+        {
+        }
+        /**
+         * Check whether every slug in $slugs is present in $completed.
+         *
+         * @param array    $completed Stored required-updates completion map.
+         * @param string[] $slugs     Slugs that must be present.
+         * @return bool
+         */
+        private static function has_all_slugs(array $completed, array $slugs)
+        {
+        }
+        /** Clear WordPress option caches after a direct CAS write to the options table. */
+        private static function clear_required_updates_cache()
         {
         }
         /**
@@ -7129,6 +7212,23 @@ namespace {
         private function _get_attachments($settings, $data, $form_id)
         {
         }
+        /**
+         * Record a warning when a configured Add Attachment cannot be resolved or accessed.
+         *
+         * Never throws or stops the email from sending; the missing file is omitted
+         * while the failure is surfaced in Ninja Forms' logger and, when enabled,
+         * the WordPress debug log. See #8352.
+         *
+         * @param int    $form_id        Form ID.
+         * @param array  $settings       Email action settings.
+         * @param string $attachment_url Configured Add Attachment URL.
+         * @param string $reason         Failure reason key ('media_not_found' or 'file_not_accessible').
+         * @param string $file_path      Resolved filesystem path when available.
+         * @return void
+         */
+        private function logMissingAttachment($form_id, array $settings, $attachment_url, $reason, $file_path = '')
+        {
+        }
         private function _format_from($settings)
         {
         }
@@ -7713,6 +7813,22 @@ namespace {
         public function process(array $action_settings, int $form_id, array $data): array
         {
         }
+        /**
+         * Remove hidden Microsoft Word conditional comments and closed <style>/<script>
+         * blocks before wpautop() and wp_kses_post() so their inner code never leaks
+         * as visible text or screen-reader labels.
+         *
+         * Bare <p> wrappers that held only removed hidden blocks are also dropped so
+         * wpautop() does not convert a newly emptied leading <p></p> into a stray </p>.
+         * Pre-existing empty paragraphs and paragraphs with attributes (such as anchors)
+         * are preserved intact.
+         *
+         * @param string $message Raw or shortcode-expanded success message.
+         * @return string Message with hidden conditional and code blocks removed.
+         */
+        private function stripHiddenBlocks(string $message): string
+        {
+        }
         public function import_form_action_success_message($import)
         {
         }
@@ -8108,7 +8224,7 @@ namespace {
          * @param int   $sub_id The submission ID.
          * @return string The safely escaped filtered value.
          */
-        protected function safeEscapeFilteredValue($value, $field, $sub_id): string
+        protected function safeEscapeFilteredValue($value, $field, $sub_id, $column = \null): string
         {
         }
         /**
@@ -8900,6 +9016,30 @@ namespace {
         {
         }
         /**
+         * Replace WordPress's default title/content search on the Legacy Submissions
+         * screen with whole-word matching across visible form field answers and
+         * resolved list-field display labels, matching modern Submissions search.
+         *
+         * @param string    $search Existing SQL search clause.
+         * @param \WP_Query $query  Current query instance.
+         * @return string
+         */
+        public function search_submissions($search, $query)
+        {
+        }
+        /**
+         * Resolve the active form ID for a Legacy Submissions WP_Query.
+         *
+         * @param \WP_Query $query
+         * @return int
+         */
+        private function extract_query_form_id(\WP_Query $query): int
+        {
+        }
+        /**
+         * Retained for backwards compatibility; legacy submission search is now
+         * handled on the `posts_search` filter in `search_submissions()`.
+         *
          * @updated 3.3.21.2
          */
         public function search($pieces)
@@ -8975,6 +9115,23 @@ namespace {
         /*
          * PRIVATE METHODS
          */
+        /**
+         * Build the verbose date format in the site's language rather than the
+         * logged-in administrator's profile language.
+         *
+         * Submissions are written by visitors on the front end in the site locale,
+         * while wp-admin translates strings in the admin user's profile locale.
+         * Temporarily switching to the site locale keeps submission edit parsing
+         * aligned with what the form stored without changing the rest of the admin
+         * interface.
+         *
+         * @see https://github.com/Saturday-Drive/ninja-forms/issues/8351
+         *
+         * @return string
+         */
+        private function get_site_long_date_format()
+        {
+        }
         public function get_capability()
         {
         }
@@ -9032,14 +9189,29 @@ namespace {
          * Identify a deprecation notice independently of when it was written.
          *
          * One notice fires on every affected request, so occurrences differ only
-         * by their timestamp. Dropping that prefix lets repeats of a single notice
-         * collapse to one listed entry while two genuinely different notices, even
-         * from the same file, stay apart.
+         * by their leading log metadata or an Apache referer suffix. Dropping
+         * those lets repeats of a single notice collapse to one listed entry while
+         * two genuinely different notices, even from the same file, stay apart.
          *
          * @param string $line A single log entry.
          * @return string
          */
         protected function deprecationSignature($line)
+        {
+        }
+        /**
+         * Strip an optional Apache ", referer: <url>" suffix after "on line N".
+         *
+         * Apache's error log can append the referring page right after the PHP file
+         * and line number. Removing only that trailing referer metadata keeps Ninja
+         * Forms deprecations visible and lets them collapse with occurrences logged
+         * without a referer, without letting text inside the referer URL affect
+         * plugin attribution.
+         *
+         * @param string $line A single log entry.
+         * @return string
+         */
+        protected function stripRefererSuffix($line)
         {
         }
         /**
@@ -9612,6 +9784,10 @@ namespace NinjaForms\Includes\Admin\Processes {
         }
         /**
          * Is this file registered in the customer's media library?
+         *
+         * Checks attachment metadata (`_wp_attached_file`) by upload-relative path
+         * rather than converting to a URL, so offload or CDN filters rewriting the
+         * uploads `baseurl` cannot hide a registered attachment.
          *
          * A file whose status can't be checked counts as registered, so it is kept.
          *
@@ -10636,6 +10812,15 @@ namespace NinjaForms\Includes\Database {
     {
         const TIMESTAMP_FORMAT = 'Y-m-d H:i:s';
         /**
+         * Field types that are not rendered as user-visible submission values.
+         *
+         * Mirrors the Submissions table column filter (`src/data/store/resolvers.js`)
+         * and CSV export (`SubmissionCsvExport.php`).
+         *
+         * @var array<int,string>
+         */
+        const NON_SEARCHABLE_FIELD_TYPES = ['submit', 'html', 'divider', 'hr', 'note', 'unknown', 'button', 'confirm'];
+        /**
          * Identifier of where submission is stored
          *
          * @var string
@@ -10729,14 +10914,187 @@ namespace NinjaForms\Includes\Database {
         /**
          * Apply search string filter to submission collection
          *
-         * Runs a WP Query to search for all post Ids with both a form Id from the
-         * submission filter and also a search string in any meta value of the same
-         * form.  It then filters the submission collection to only those
-         * submissions that meet these additional requirements.
+         * Filters the already-scoped candidate submissions (matching form IDs,
+         * status, user, and submission date range) using case-insensitive
+         * whole-word matching against user-visible form field values (`_field_*`)
+         * and resolved display labels for option-based list fields.
          *
          * @return void
          */
         protected function applySearchCriterion(): void
+        {
+        }
+        /**
+         * Filter a map of submission post ID => form ID by whole-word search against
+         * visible form field values and resolved list-field display labels.
+         *
+         * Shared by both modern CPT submissions (`applySearchCriterion()`) and the
+         * Legacy Submissions admin screen (`NF_Admin_Menus_Submissions`).
+         *
+         * @param array<int|string,string> $submissionFormIds     Map of submission post ID to form ID.
+         * @param string                   $searchString          Raw search term.
+         * @param array<int,string>        $extraHiddenFieldTypes Additional field types hidden from the table.
+         * @return array<int,int|string> Matching submission post IDs (preserving input key types).
+         */
+        public function filterSubmissionIdsBySearch(array $submissionFormIds, string $searchString, array $extraHiddenFieldTypes = []): array
+        {
+        }
+        /**
+         * Load `_field_*` postmeta rows for one bounded chunk of submission IDs.
+         *
+         * Restricts strictly to `_field_` keys so internal WordPress and Ninja
+         * Forms submission metadata (`_form_id`, `_seq_num`, trash metadata, etc.)
+         * is never searched. Callers process and discard each chunk in turn so
+         * memory stays bounded on large forms.
+         *
+         * @param array<int,int> $submissionIds Chunk of candidate submission post IDs.
+         * @return array<int,array<int,array{key:string,value:mixed}>>
+         */
+        protected function fetchSubmissionFieldMetaForChunk(array $submissionIds): array
+        {
+        }
+        /**
+         * Build a map of searchable form fields and their resolved option labels.
+         *
+         * @param string            $formId                Form ID.
+         * @param array<int,string> $extraHiddenFieldTypes Additional field types hidden from the table.
+         * @return array<string,array{type:string,isRichText:bool,optionLabels:array<string,array<int,string>>,repeaterChildren:array<string,array>}>
+         */
+        protected function buildSearchableFieldMap(string $formId, array $extraHiddenFieldTypes = []): array
+        {
+        }
+        /**
+         * Resolve option value => display label mappings for a field's settings.
+         *
+         * Applies the same option filters as SubmissionAggregate so dynamic list
+         * fields (such as Country, Terms, and site-filtered lists) and Image Select
+         * fields (`image_options`) are searchable by their UI labels.
+         *
+         * @param array  $fieldSettings Field settings array.
+         * @param string $type          Field type slug.
+         * @return array<string,array<int,string>>
+         */
+        protected function resolveOptionLabelsFromSettings(array $fieldSettings, string $type): array
+        {
+        }
+        /**
+         * Determine whether any visible field value or list label on a submission
+         * matches the search string on whole-word boundaries.
+         *
+         * @param array<int,array{key:string,value:mixed}> $metaRows
+         * @param array<string,array>                      $fieldMap
+         * @param string                                   $searchString
+         * @return bool
+         */
+        protected function submissionMatchesSearch(array $metaRows, array $fieldMap, string $searchString): bool
+        {
+        }
+        /**
+         * Extract visible text strings and resolved list labels from a stored field value.
+         *
+         * @param mixed $rawValue Raw postmeta value.
+         * @param array $fieldDef Searchable field definition from buildSearchableFieldMap().
+         * @return array<int,string>
+         */
+        protected function extractSearchableTexts($rawValue, array $fieldDef): array
+        {
+        }
+        /**
+         * Safely deserialize a raw postmeta value without allowing object instantiation.
+         *
+         * @param mixed $rawValue
+         * @return mixed|null Returns null when serialized data cannot be safely decoded.
+         */
+        protected function safelyDecodeMetaValue($rawValue)
+        {
+        }
+        /**
+         * Flatten scalar values from a scalar or nested array, ignoring objects.
+         *
+         * @param mixed $value
+         * @return array<int,string>
+         */
+        protected function flattenScalarValues($value): array
+        {
+        }
+        /**
+         * Look up option display labels for a stored scalar or comma-separated list value.
+         *
+         * @param string                          $rawScalar
+         * @param string                          $decodedScalar
+         * @param array<string,array<int,string>> $optionLabels
+         * @return array<int,string>
+         */
+        protected function lookupOptionLabels(string $rawScalar, string $decodedScalar, array $optionLabels): array
+        {
+        }
+        /**
+         * Find the active searchable child definition for a Repeatable Fieldset entry
+         * (`{parent}.{n}_{repeat}`). Returns null when the child has been deleted or
+         * is a non-searchable field type so hidden repeater data is never matched.
+         *
+         * @param string              $reference
+         * @param array<string,array> $repeaterChildren
+         * @return array|null
+         */
+        protected function lookupRepeaterChildDefinition(string $reference, array $repeaterChildren): ?array
+        {
+        }
+        /**
+         * Extract visible plain text from a rich-text HTML answer, matching what
+         * the Submissions table renders.
+         *
+         * Strips nested `<template>` trees with balanced depth tracking, removes
+         * non-visible raw-text containers (`<style>`, `<script>`, `<noscript>`,
+         * `<title>`), preserves word separation across block-level tags, and strips
+         * inline formatting tags without inserting spaces so formatted words stay
+         * intact.
+         *
+         * @param string $html Raw rich-text HTML.
+         * @return string Visible text prior to HTML entity decoding.
+         */
+        protected function extractVisibleRichText(string $html): string
+        {
+        }
+        /**
+         * Remove `<template>...</template>` subtrees with nesting awareness.
+         *
+         * @param string $html
+         * @return string
+         */
+        protected function stripBalancedTemplateElements(string $html): string
+        {
+        }
+        /**
+         * Case-insensitive Unicode-aware whole-word match.
+         *
+         * Uses negative lookbehind/lookahead on Unicode letters, combining marks,
+         * digits, and underscores (plus NFC normalization when `intl` Normalizer is
+         * available) so whole words and multi-word phrases match cleanly (including
+         * terms starting or ending with punctuation/symbols and decomposed accented
+         * characters) while fragments inside larger words do not.
+         *
+         * Accents on Latin letters are ignored, as the database search this replaced
+         * ignored them (`jose` finds `José`). A term in a script written without spaces
+         * between words (Chinese, Japanese, Thai, Lao, Khmer, Myanmar) is matched as a
+         * substring, since a whole-word rule would only ever match a whole field.
+         *
+         * @param string $haystack Visible text or list label.
+         * @param string $needle   Trimmed search term.
+         * @return bool
+         */
+        protected function matchesWholeWord(string $haystack, string $needle): bool
+        {
+        }
+        /**
+         * NFC-normalise text and drop combining accents that follow a Latin letter, so
+         * searches ignore accents the way the database collation did. Unchanged when the
+         * `intl` Normalizer isn't available.
+         *
+         * @param string $text
+         * @return string
+         */
+        protected function foldForSearch(string $text): string
         {
         }
         /**
@@ -10877,6 +11235,29 @@ namespace {
         private function fieldset_child_id_of($reference)
         {
         }
+        /**
+         * Find all submission post IDs (any status) carrying a fieldset's postmeta key.
+         *
+         * @param string $meta_key Submission meta key, e.g. "_field_5".
+         * @return array<int|string>
+         */
+        private function fieldset_submission_ids($meta_key)
+        {
+        }
+        /**
+         * Find the highest numeric child suffix still present in stored submission
+         * answers for one Repeatable Fieldset.
+         *
+         * Checks every nf_sub submission regardless of post_status (so trashed
+         * submissions are included) and ignores foreign or non-numeric keys.
+         *
+         * @param int    $field_id Repeatable Fieldset field id.
+         * @param string $prefix   "{fieldId}." — the published child prefix.
+         * @return int Highest stored child suffix, or 0 when none exist.
+         */
+        private function highest_stored_fieldset_child_number($field_id, $prefix)
+        {
+        }
         public function get_updated_fields_data()
         {
         }
@@ -10892,7 +11273,7 @@ namespace {
         private function update_new_field_ids()
         {
         }
-        //Check IDs stored for each repeater fields, if a temporary ID is detected we'll assign an ID based on the higher value amongst other ID values.
+        //Check IDs stored for each repeater fields, if a temporary ID is detected we'll assign an ID above both surviving children and any stored submission answers.
         private function check_update_new_repeater_field_ids()
         {
         }
@@ -11529,6 +11910,10 @@ namespace {
          * relationships went, and the answers stayed in postmeta forever, hidden
          * from every admin screen. See issue #8175.
          *
+         * Also called by the Abilities API's `ninjaforms/remove-field` path (see
+         * issue #8365) so removing a field through either path cleans up its
+         * submission answers the same way.
+         *
          * Submission values live as `_field_{fieldId}` postmeta on the `nf_sub`
          * post. Field ids are unique across the install, so the key identifies one
          * field's answers exactly.
@@ -11542,7 +11927,7 @@ namespace {
          * @param int|string $field_id Field whose submission values should go.
          * @return void
          */
-        private function delete_submission_values($field_id)
+        public static function delete_submission_values($field_id)
         {
         }
         public static function import(array $settings, $field_id = '', $is_conversion = \FALSE)
@@ -12009,6 +12394,37 @@ namespace {
          * @return mixed Deserialized array/scalar, or original value if not serialized.
          */
         protected static function safely_deserialize_field_value($value)
+        {
+        }
+        /**
+         * Normalize a deserialized submission field value for CSV export.
+         *
+         * Serialized object payloads (existent or nonexistent classes) deserialize
+         * into __PHP_Incomplete_Class under allowed_classes => false, and serialized
+         * self-referencing arrays (e.g., a:1:{i:0;R:1;}) produce cyclic arrays that
+         * exhaust recursion/memory limits. Preserve the original literal string when
+         * deserialization yields an object, a cyclic/overly deep array, an array
+         * containing an object, or a non-exportable boolean/null/failed parse; fall
+         * back to an empty string if storage itself returned an unsafe value.
+         *
+         * @see https://github.com/Saturday-Drive/ninja-forms/issues/8255
+         *
+         * @param mixed $deserialized_value Value returned by safely_deserialize_field_value().
+         * @param mixed $raw_value          Original value returned by get_field_value().
+         * @return mixed Safe array or scalar value for CSV export.
+         */
+        protected static function normalize_export_field_value($deserialized_value, $raw_value)
+        {
+        }
+        /**
+         * Check whether a value contains an object or exceeds a safe nesting depth
+         * (catching self-referencing/cyclic serialized arrays such as a:1:{i:0;R:1;}).
+         *
+         * @param mixed $value Value to inspect.
+         * @param int   $depth Current array recursion depth.
+         * @return bool
+         */
+        protected static function has_unsafe_export_value($value, $depth = 0)
         {
         }
     }
@@ -12648,6 +13064,25 @@ namespace {
         public static function sub_limit_reached_message($message, $form_id)
         {
         }
+        /**
+         * Replace a broken core PayPal form on load with an unavailable notice when
+         * a PayPal add-on has taken over and the form carries an unconditional
+         * active core PayPal action (paypal-connect or Collect Payment targeting
+         * paypal-connect).
+         *
+         * Actions carrying Conditional Logic are left to render so non-PayPal paths
+         * stay usable; server-side submission validation still blocks any submission
+         * where the obsolete core PayPal action remains active.
+         *
+         * @see https://github.com/Saturday-Drive/ninja-forms/issues/8316
+         *
+         * @param int|string $form_id         Form ID being rendered.
+         * @param array|null $preview_actions Preview action arrays, or null to read saved actions.
+         * @return bool True when the form was replaced with the unavailable notice.
+         */
+        protected static function maybe_refuse_superseded_core_paypal_display($form_id, $preview_actions = \null): bool
+        {
+        }
         public static function localize_preview($form_id)
         {
         }
@@ -13091,6 +13526,12 @@ namespace NinjaForms\Includes\Entities {
          */
         protected $submitterId = "";
         /**
+         * Aggregated submission key attached by the Submissions UI
+         *
+         * @var string|null
+         */
+        protected $key = null;
+        /**
          * Get a field value by the field slug
          *
          * @param string $fieldSlug
@@ -13106,6 +13547,19 @@ namespace NinjaForms\Includes\Entities {
          * @return SingleSubmission
          */
         public static function fromArray(array $items): \NinjaForms\Includes\Entities\SingleSubmission
+        {
+        }
+        /**
+         * Ignore the Submissions screen's display number
+         *
+         * Row and bulk actions send the row's display number (seqID) with the
+         * submission they act on. It is display-only: without this setter it would
+         * become a dynamic property (deprecated in PHP 8.2+) and join toArray().
+         *
+         * @param mixed $seqID
+         * @return SingleSubmission
+         */
+        public function setSeqID($seqID): \NinjaForms\Includes\Entities\SingleSubmission
         {
         }
         /**
@@ -17260,11 +17714,52 @@ namespace {
          * Creates what is displayed in the columns on the submissions page.
          * @since 3.4.34
          *  nf_subs_export_pre_value
-         * @param $value checkbox value
-         * @param $field field model.
-         * @return $value string|void
+         * @param mixed       $value  column value
+         * @param object      $field  field model.
+         * @param int|null    $sub_id submission ID.
+         * @param string|null $column child field reference (e.g. "6.2") when known.
+         * @return mixed
          */
-        public function custom_columns($value, $field)
+        public function custom_columns($value, $field, $sub_id = \null, $column = \null)
+        {
+        }
+        /**
+         * Determines whether a checked/unchecked display value setting was given a
+         * value by the form author. A value of "0" is a real value and must not be
+         * replaced with the built-in Checked/Unchecked labels.
+         *
+         * @param mixed $setting checked_value or unchecked_value setting
+         * @return bool
+         */
+        protected function has_display_value($setting)
+        {
+        }
+        /**
+         * Resolve the checkbox child field being rendered for a Submissions column.
+         *
+         * When a child column reference is supplied, only that child is consulted so
+         * sibling non-checkbox columns and other checkbox children are never altered.
+         * When omitted (direct two-argument callers), falls back to the first
+         * checkbox child on the repeater.
+         *
+         * @param object      $field  Repeater field model
+         * @param string|null $column Child column reference (e.g. "6.2")
+         * @return array|null Child field settings array if checkbox, else null
+         */
+        protected function resolve_checkbox_child_for_column($field, $column = \null)
+        {
+        }
+        /**
+         * Replace raw stored checkbox flags ("1"/"on" and "0") in a <br />-delimited
+         * Submissions table cell in a single pass so an authored value of "0" (or a
+         * value containing "0") is never overwritten by a subsequent replacement.
+         *
+         * @param mixed  $value     Raw column value
+         * @param string $checked   Resolved checked display value
+         * @param string $unchecked Resolved unchecked display value
+         * @return mixed
+         */
+        protected function replace_checkbox_column_values($value, $checked, $unchecked)
         {
         }
     }
@@ -18933,6 +19428,18 @@ namespace NinjaForms\Includes\Handlers {
         {
         }
         /**
+         * Replace object values (such as __PHP_Incomplete_Class from raw postmeta)
+         * and overly deep/cyclic arrays with empty strings before CSV export
+         * filtering or imploding.
+         *
+         * @param mixed $value
+         * @param int   $depth
+         * @return mixed
+         */
+        protected function stripObjectsForCsv($value, $depth = 0)
+        {
+        }
+        /**
          * Set indexed array of field types to be omitted in output
          *
          * @param  array  $hiddenFieldTypes  Indexed array of field types to be omitted in output
@@ -19081,6 +19588,36 @@ namespace {
          *               whether anything was removed, and whether an unclosed tag was seen.
          */
         public static function strip_code_blocks($value)
+        {
+        }
+        /**
+         * Remove Microsoft Word / Office downlevel-hidden conditional comment blocks,
+         * wrappers and contents included, before wpautop() and wp_kses_post() run.
+         *
+         * Content pasted from Microsoft Word often carries hidden blocks such as
+         * `<!--[if gte mso 9]><xml>...</xml><![endif]-->` and
+         * `<!--[if gte mso 10]><style>...</style><![endif]-->`. Under legacy WordPress
+         * kses (WordPress <= 7.1.x), newlines inside these comments split the comment
+         * open so kses strips the inner tags and leaves raw Word settings and CSS as
+         * visible text. Under WordPress 7.2+ HTML API kses, the unremoved comment
+         * stays in the response and leaks raw style text into front-end aria-label
+         * attributes (issue #8330).
+         *
+         * Only properly closed downlevel-hidden blocks (`<!--[if ...]>...<![endif]-->`
+         * with no intervening `-->`) are removed, so downlevel-revealed markup
+         * (`<!--[if !supportLists]-->...<!--[endif]-->`), ordinary comments, and
+         * unclosed comments never delete visible content. Matching innermost blocks
+         * first and repeating until no closed blocks remain ensures nested conditional
+         * comments are removed completely without leaving tail text or stray
+         * `<![endif]-->` delimiters behind (issue #8511).
+         *
+         * @see https://github.com/Saturday-Drive/ninja-forms/issues/8330
+         * @see https://github.com/Saturday-Drive/ninja-forms/issues/8511
+         *
+         * @param mixed $value Rich text content.
+         * @return mixed Cleaned content (non-string values returned unchanged).
+         */
+        public static function strip_conditional_comments($value)
         {
         }
         /**
@@ -22148,8 +22685,9 @@ namespace {
      * gateway whose slug matches that name. So merchants add a "PayPal Core Payments"
      * action rather than a generic Collect Payment they then have to configure.
      *
-     * The gateway and the action both stand down where a PayPal add-on already
-     * provides one.
+     * The gateway stands down where a PayPal add-on already provides one, and the
+     * action switches to a fail-closed placeholder hidden from the builder picker
+     * so existing forms cannot silently complete without payment.
      */
     final class NF_PayPal_Registration
     {
@@ -22157,7 +22695,7 @@ namespace {
          * PayPal Core Payments actions created by register_action(), awaiting their
          * translated name at init.
          *
-         * @var NF_Actions_CollectPayment[]
+         * @var array
          */
         private $actions = array();
         /**
@@ -22173,6 +22711,13 @@ namespace {
          * @var NF_PayPal_FirstPaymentNotice
          */
         private $first_payment_notice;
+        /**
+         * The admin warning shown when a PayPal add-on takes over forms that still
+         * carry an active PayPal Core Payments action.
+         *
+         * @var NF_PayPal_SupersededNotice
+         */
+        private $superseded_notice;
         /**
          * Hook the gateway, the action, and the builder clean-up into core.
          */
@@ -22214,7 +22759,9 @@ namespace {
         {
         }
         /**
-         * Add the PayPal Core Payments form action, unless a PayPal add-on already provides one.
+         * Add the PayPal Core Payments form action, or a fail-closed placeholder
+         * when a PayPal add-on has taken over so existing forms never complete
+         * silently without taking payment.
          *
          * @param array $actions Registered form actions, keyed by name.
          * @return array
@@ -22243,6 +22790,55 @@ namespace {
          * @return array
          */
         public function hide_generic_collect_payment($action_type_settings)
+        {
+        }
+        /**
+         * Hide the fail-closed PayPal Core Payments action from the Form Builder
+         * picker while a PayPal add-on is active, so merchants cannot add new core
+         * PayPal actions even though the action type stays registered to block
+         * unpaid submissions on existing forms.
+         *
+         * When editing a form that already carries a paypal-connect action, keep
+         * the type definition under the non-addable 'superseded' section so the
+         * existing action row remains visible in Emails & Actions and the merchant
+         * can disable or delete it, without exposing it in the Add Action drawer
+         * or allowing search-and-Enter to add another copy.
+         *
+         * @param array $action_type_settings Builder action types, keyed by name.
+         * @return array
+         */
+        public function hide_superseded_action($action_type_settings)
+        {
+        }
+        /**
+         * Whether the current Form Builder screen is editing a form that already
+         * has a saved paypal-connect action.
+         *
+         * @return bool
+         */
+        private function editing_form_with_superseded_action(): bool
+        {
+        }
+        /**
+         * Whether the current Form Builder screen is editing a form that carries a
+         * generic collectpayment action targeting core PayPal (paypal-connect).
+         *
+         * Used by NF_Actions_CollectPayment::maybe_remove_action() when no payment
+         * gateways are registered so merchants can still see and remove/disable a
+         * Collect Payment action that is failing closed on submission.
+         *
+         * @return bool
+         */
+        public static function editing_form_with_superseded_collect_payment(): bool
+        {
+        }
+        /**
+         * Actions belonging to the form currently open in the Form Builder, or an
+         * empty array outside the builder screen.
+         *
+         * @return array
+         */
+        private static function current_builder_form_actions(): array
         {
         }
     }
@@ -22452,6 +23048,169 @@ namespace {
          * @return string
          */
         private static function paypal_link(string $transaction_id, $nfSub): string
+        {
+        }
+    }
+    /**
+     * Fail-closed placeholder for the PayPal Core Payments action once a PayPal
+     * add-on (PayPal Checkout or PayPal Express) has taken over the site.
+     *
+     * Core's gateway stands down when a PayPal add-on is active, and the builder
+     * hides paypal-connect so merchants cannot add new core PayPal actions. Forms
+     * created before the add-on was installed still carry saved paypal-connect
+     * actions; keeping this action type registered ensures those submissions fail
+     * closed instead of silently completing without taking payment.
+     */
+    final class NF_PayPal_SupersededAction extends \NinjaForms\Includes\Abstracts\SotAction implements \NinjaForms\Includes\Interfaces\SotAction
+    {
+        use \NinjaForms\Includes\Traits\SotGetActionProperties;
+        /**
+         * @var array
+         */
+        protected $_tags = array();
+        /**
+         * Configure timing and priority to match NF_Actions_CollectPayment:
+         * late/0 runs after Save (late/-1) and before Email, Success Message
+         * (late/10), and Redirect (late/20).
+         */
+        public function __construct()
+        {
+        }
+        /**
+         * Populate the translated disabled label once init runs.
+         *
+         * Deliberately adds no custom settings to $this->_settings: Forms.php builds
+         * settingDefaults cumulatively across all registered actions, so any custom
+         * setting added here would leak into unrelated action types registered later.
+         *
+         * @return void
+         */
+        public function initHook(): void
+        {
+        }
+        /**
+         * Refuse the submission rather than completing without taking payment.
+         *
+         * @param array $action_settings Action settings.
+         * @param int   $form_id         Form ID.
+         * @param array $data            Submission data.
+         * @return array Submission data carrying a form-level payment error.
+         */
+        public function process(array $action_settings, int $form_id, array $data): array
+        {
+        }
+        /**
+         * Visitor-facing refusal message shown when a submission is rejected on the
+         * server because a form still carries an active superseded core PayPal action
+         * after a PayPal add-on has taken over.
+         *
+         * @return string
+         */
+        public static function error_message(): string
+        {
+        }
+        /**
+         * Visitor-facing notice shown in place of a broken form on load when a
+         * PayPal add-on has taken over and the form carries an unconditional active
+         * core PayPal action.
+         *
+         * @return string
+         */
+        public static function unavailable_form_message(): string
+        {
+        }
+        /**
+         * Whether an action carries at least one configured Conditional Logic rule.
+         *
+         * Actions with Conditional Logic may be deactivated for some visitors (for
+         * example, when the visitor chooses an offline payment method), so display
+         * replacement skips conditional actions and lets submission validation
+         * decide after conditions evaluate.
+         *
+         * @param array $settings Action settings array.
+         * @return bool
+         */
+        public static function action_has_conditions(array $settings): bool
+        {
+        }
+        /**
+         * Whether a form action's settings target core PayPal (either the dedicated
+         * paypal-connect action or a generic Collect Payment action pointed at it).
+         *
+         * @param array $settings Action settings array.
+         * @return bool
+         */
+        public static function is_superseded_action_settings(array $settings): bool
+        {
+        }
+        /**
+         * Mark any saved entry unpaid/failed and attach a visitor-facing error so
+         * Submission::maybe_halt() stops before later actions run.
+         *
+         * @param array $data Submission data.
+         * @return array Submission data carrying the form error.
+         */
+        public static function fail_closed(array $data): array
+        {
+        }
+    }
+    /**
+     * Warn site administrators when a PayPal add-on has taken over and one or more
+     * forms still carry an active PayPal Core Payments action.
+     *
+     * Hooked directly on admin_notices (matching NF_PayPal_FirstPaymentNotice) so
+     * the warning stays visible even when non-critical Ninja Forms notices are
+     * disabled: affected forms refuse submissions until the merchant replaces or
+     * removes the old core PayPal action.
+     */
+    final class NF_PayPal_SupersededNotice
+    {
+        /**
+         * Hook the warning notice into WordPress Admin.
+         */
+        public function __construct()
+        {
+        }
+        /**
+         * Print the warning notice when a PayPal add-on is active, the current user
+         * can manage options, and at least one form still has an active core PayPal
+         * payment action.
+         *
+         * @return void
+         */
+        public function render(): void
+        {
+        }
+        /**
+         * Build the notice lead sentence naming the active add-on (when known) and
+         * the exact action name(s) present on the affected forms.
+         *
+         * @param string $addon               Active add-on display name, or '' when generic.
+         * @param bool   $has_paypal_connect  Whether any affected form uses PayPal Core Payments.
+         * @param bool   $has_collect_payment Whether any affected form uses Collect Payment set to PayPal.
+         * @return string Escaped lead text.
+         */
+        private function lead_message(string $addon, bool $has_paypal_connect, bool $has_collect_payment): string
+        {
+        }
+        /**
+         * Parenthetical hint shown beside a form link when the form uses a generic
+         * Collect Payment action so the merchant knows which action row to open.
+         *
+         * @param string[] $types Action types present on this form.
+         * @return string
+         */
+        private function action_hint(array $types): string
+        {
+        }
+        /**
+         * Find distinct forms that still have an active PayPal Core Payments action
+         * (either type paypal-connect or a generic collectpayment action targeting
+         * paypal-connect).
+         *
+         * @return array<int, array{id:int, title:string, types:string[]}>
+         */
+        public function affected_forms(): array
         {
         }
     }
@@ -22747,6 +23506,20 @@ namespace {
          * @return array of submissions for a Form
          */
         public function get_submissions(\WP_REST_Request $request)
+        {
+        }
+        /**
+         * Coerce a date query parameter into a positive integer Unix timestamp.
+         *
+         * Falls back to $default when the parameter is missing, non-numeric
+         * (such as "NaN"), non-finite, or not positive so SubmissionFilter's
+         * integer setters never throw a PHP 8 TypeError.
+         *
+         * @param mixed $value   Raw query parameter value.
+         * @param int   $default Default Unix timestamp when no valid bound is provided.
+         * @return int
+         */
+        protected function parse_date_timestamp($value, int $default): int
         {
         }
         /**
@@ -23901,6 +24674,32 @@ namespace {
         {
         }
     }
+    /** Protect creation dates on remaining nf3 tables on existing installations, with retryable errors. */
+    class NF_Updates_FixTableCreatedAtTimestamps extends \NF_Abstracts_RequiredUpdate
+    {
+        private const SLUG = 'FixTableCreatedAtTimestamps';
+        /**
+         * Support the existing required-update queue as well as automatic upgrades.
+         *
+         * @param array $data Request data.
+         * @param array $running Remaining required updates.
+         */
+        public function __construct($data = array(), $running = array())
+        {
+        }
+        /**
+         * Apply once per site; a failed inspection, ALTER or option write stays pending.
+         *
+         * @return bool|WP_Error True if complete, otherwise the database error.
+         */
+        public static function maybe_update()
+        {
+        }
+        /** Run on an administrator request and make failures visible without claiming completion. */
+        public static function admin_update()
+        {
+        }
+    }
     /**
      * The Ninja Forms WP-CLI Command
      */
@@ -24124,7 +24923,7 @@ namespace {
         /**
          * @since 3.0
          */
-        const VERSION = '3.16.3';
+        const VERSION = '3.16.4';
         /**
          * @since 3.4.0
          */
@@ -24797,6 +25596,32 @@ namespace Composer\Autoload {
     }
 }
 namespace {
+    /**
+     * Helper: Track unique authorized form IDs rendered by submissions-table blocks during this request.
+     *
+     * When multiple submissions-table blocks render on one page, they share the
+     * single `ninjaFormsViews` localized object. Tracking each authorized form ID
+     * ensures the final emitted token covers all and only the forms legitimately
+     * rendered on that page.
+     *
+     * @param int $formId Positive form ID that passed render-time authorization.
+     * @return int[] Unique ordered list of authorized form IDs rendered so far.
+     */
+    function nf_views_register_rendered_form_id($formId)
+    {
+    }
+    /**
+     * Helper: Localize the submissions-table render token, replacing any previous
+     * `ninjaFormsViews` assignment on the same script handle so only one token is
+     * printed in the page HTML.
+     *
+     * @param string $handle Script handle.
+     * @param string $token  Signed views authentication token.
+     * @return void
+     */
+    function nf_views_localize_render_token($handle, $token)
+    {
+    }
     /**
      * Helper: Get the capability required for submissions table block access
      *
